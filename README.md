@@ -17,13 +17,15 @@ It reaches the CRM frontend through the extension interface added by `crm-patche
 
 | Path | What it is |
 |---|---|
-| `crm_platform/public/js/masquetu.js` | The Másquetú frontend extension: adds the stylesheet and registers the deal card (activity state, chips, owner, next-activity pop-up), column totals and board header for `CRM Deal`. A plain ES module, no build step |
+| `crm_platform/public/js/masquetu.js` | The Másquetú frontend extension: adds the stylesheet and registers the deal card (activity state, chips, owner, next-activity pop-up), column totals and board header for `CRM Deal`; reports each list view the user opens to `api/views.py`. A plain ES module, no build step |
 | `crm_platform/public/css/masquetu-crm.css` | The theme: fonts, accent, and the board and deal card from `docs/kanban/`. Applies to light and dark mode |
 | `crm_platform/public/css/_tokens.generated.css` | frappe-ui's light gray tokens re-pointed at the Másquetú warm ramp. Generated; don't edit |
 | `crm_platform/extensions.py` | `update_website_context` hook: lists the apps' `crm_frontend_extensions` modules in the `/crm` page |
 | `crm_platform/api/kanban.py` | `board_meta`: column totals, and per deal card the title, lead source, owner, primary contact and earliest open task (spec: `docs/deal-card-activity-indicator.md`) |
+| `crm_platform/api/views.py` | Lists open at the view last used, and `/crm` (where login lands) at the list last used, in any browser. `visited` remembers each view per user (Frappe user settings) and makes the user's own views their CRM default; an `update_website_context` hook redirects a page load of `/crm` or `/crm/<list>`. Public views (the Pipedrive pipelines) can't be a CRM default, so within a session the sidebar opens the user's own default after one |
 | `crm_platform/api/note_title.py` | The `crm_task_note_title` hook of `crm-patches/0003`: asks a Másquetú service (outside this repository, over HTTP) for a short subject for the note written when a task changes status. Site config `masquetu_note_title_url` and `masquetu_api_key`; off when unset |
 | `crm_platform/api/note_title_mock.py` | A stand-in for that service for development: the note's first words. `masquetu_note_title_url` = `mock`, or its URL, in developer mode |
+| `crm_platform/default_views.py` | Makes Kanban the default view of Leads, Deals and Tasks for each CRM user who has no default there yet, at login and after migrate. A default the user already has is kept |
 | `crm_platform/branding.py` | Sets the brand name in FCRM Settings on install and migrate, plus the logo and favicon once `public/images/logo.svg` and `favicon.png` exist |
 
 ## Installing
@@ -43,7 +45,7 @@ Changes to `public/js` or `public/css` need only a browser reload when the bench
 
 ```bash
 bench --site <site> run-tests --app crm_platform                           # board data, note titles, task notes (Python)
-CRM_FRONTEND=<bench>/apps/crm/frontend node --test crm_platform/tests/js/*.test.mjs   # card formatting (JS)
+CRM_FRONTEND=<bench>/apps/crm/frontend node --test crm_platform/tests/js/*.test.mjs   # card formatting, last view used (JS)
 CRM_FRONTEND=<bench>/apps/crm/frontend node --test crm_platform/tests/crm_patches/*.test.mjs   # note title formula (JS)
 ```
 

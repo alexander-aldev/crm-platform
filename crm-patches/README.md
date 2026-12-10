@@ -104,6 +104,7 @@ What to re-check after a rebase:
 
 - `KanbanView.vue` still gets `params.doctype`, `params.filters`, `params.default_filters` and `data.column_field` from its model (the `board` object is built from them).
 - `useDoctypeModal().showModal` and the frappe-ui exports listed above still exist.
+- Default and last views (`masquetu.js` "Lists open at the view last used", `crm_platform/api/views.py`, `crm_platform/default_views.py`): `crm.api.views.get_views`, and `set_as_default` and `create_or_update_standard_view` in `crm_view_settings.py`, keep their arguments; the views store still uses the `crm-views` cache key and keys defaults by `route_name`; list URLs are still `/crm/<list>/view/<type>?view=<name>` and the list segments still match `LISTS` / `LIST_PAGES`; the router still updates the URL through `history.pushState`/`replaceState`; `crm/www/crm.py` still renders every `/crm/...` path with a `boot` dict and runs `update_website_context`.
 - frappe-ui: if it was bumped, re-run `scripts/gen_theme_tokens.py`, and check that the solid button is still `bg-surface-gray-10` (see the primary-button rule in `masquetu-crm.css`).
 - The card's markup: `masquetu-crm.css` styles `[data-part="card"]`, its `> a` link overlay and the `kanban.card` root as a direct child (`:has(> .mq-deal)`).
 
