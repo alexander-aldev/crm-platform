@@ -1,5 +1,5 @@
-// Másquetú extension for Frappe CRM: theme stylesheet, deal card, column totals
-// and board header. Spec: docs/kanban/README.md and, for the deal
+// Másquetú extension for Frappe CRM: theme stylesheet, deal card, column totals,
+// board header, and lists that open at the view last used. Spec: docs/kanban/README.md and, for the deal
 // card, docs/deal-card-activity-indicator.md.
 //
 // Loaded through the CRM's frontend extension interface (crm-patches/0001,
@@ -27,6 +27,7 @@ export default function setup(api) {
   api.register('kanban.board-head', boardHead(api, store, fmt), DEALS)
   api.register('kanban.column-meta', columnTotal(api, store, fmt), DEALS)
   api.register('kanban.card', dealCard(api, store, fmt), DEALS)
+  rememberViews(api)
 }
 
 // The stylesheet sits next to this module; reuse its ?v= so both refresh together.
@@ -67,6 +68,103 @@ function forwardCardClicks() {
   document.addEventListener('auxclick', (event) => {
     const link = event.button === 1 && recordLink(event)
     if (link) window.open(link.href, '_blank', 'noopener')
+  })
+}
+
+// ---------- Lists open at the view last used ----------
+//
+// Each list view the user opens is reported to crm_platform.api.views.visited,
+// which remembers it and, for the user's own views, makes it their CRM default
+// (what "Set As Default" does), so the sidebar opens it. A page load of /crm or
+// /crm/<list> is redirected on the server to the last list and view, public ones
+// included. The first default, Kanban on Leads, Deals and Tasks, is set at login:
+// crm_platform/default_views.py.
+//
+// The extension interface has no router. The CRM's router calls
+// history.pushState/replaceState on every navigation, so those are wrapped, and
+// popstate covers back and forward.
+
+const VISITED = 'crm_platform.api.views.visited'
+const GET_VIEWS = 'crm.api.views.get_views'
+const VIEWS_CACHE = 'crm-views' // the cache key of the CRM's views store (src/stores/views.js)
+const VIEW_TYPES = ['list', 'kanban', 'group_by']
+
+// URL segment under /crm -> the list's route name and doctype (src/router.js).
+// The same table is LISTS in crm_platform/api/views.py.
+export const LIST_PAGES = {
+  leads: { route: 'Leads', doctype: 'CRM Lead' },
+  deals: { route: 'Deals', doctype: 'CRM Deal' },
+  tasks: { route: 'Tasks', doctype: 'CRM Task' },
+  notes: { route: 'Notes', doctype: 'FCRM Note' },
+  contacts: { route: 'Contacts', doctype: 'Contact' },
+  organizations: { route: 'Organizations', doctype: 'CRM Organization' },
+  'call-logs': { route: 'Call Logs', doctype: 'CRM Call Log' },
+  'data-import': { route: 'Data Imports', doctype: 'Data Import' },
+}
+
+// The list view a URL shows, or null for any other page. A view type that is a
+// saved view's name or label is skipped: the router replaces the URL with its
+// type and ?view= straight away.
+export function listPage(pathname, search = '') {
+  const match = /^\/crm\/([^/]+)\/view\/([^/]+)\/?$/.exec(pathname)
+  if (!match || !LIST_PAGES[match[1]] || !VIEW_TYPES.includes(match[2])) return null
+  return { page: match[1], type: match[2], view: new URLSearchParams(search).get('view') || null }
+}
+
+function rememberViews({ ui }) {
+  if (document.documentElement.dataset.masquetuViews) return
+  document.documentElement.dataset.masquetuViews = ''
+  let lastKey = null
+  let crmViews = null
+  let queue = Promise.resolve()
+
+  async function handle() {
+    // The router's first navigation can still be under way while extensions load
+    await appMounted()
+    const list = listPage(window.location.pathname, window.location.search)
+    if (!list) return
+    // Filter and sort changes also change the URL; only a different view is reported
+    const key = [list.page, list.type, list.view].join('|')
+    if (key === lastKey) return
+    lastKey = key
+    const result = await ui.call(VISITED, { page: list.page, view_type: list.type, view: list.view })
+    if (!result?.default_changed) return
+    // The CRM's views store would otherwise send the next sidebar click to the old
+    // default. With its cache key, createResource returns the store's own resource
+    // (and reloads it). The store exists by now: the app has mounted, and its
+    // sidebar or the list page has created it.
+    if (crmViews) crmViews.reload()
+    else crmViews = ui.createResource({ url: GET_VIEWS, cache: VIEWS_CACHE })
+  }
+
+  const check = () => {
+    queue = queue.then(handle).catch((error) => {
+      lastKey = null
+      console.error('[masquetu] remembering the view', error)
+    })
+  }
+  for (const method of ['pushState', 'replaceState']) {
+    const original = window.history[method]
+    window.history[method] = function (...args) {
+      const result = original.apply(this, args)
+      check()
+      return result
+    }
+  }
+  window.addEventListener('popstate', check)
+  check() // the page the CRM opens on
+}
+
+function appMounted() {
+  const app = () => document.getElementById('app')?.childElementCount > 0
+  if (app()) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setInterval(() => {
+      if (app()) {
+        clearInterval(timer)
+        resolve()
+      }
+    }, 100)
   })
 }
 
