@@ -17,7 +17,7 @@ It reaches the CRM frontend through the extension interface added by `crm-patche
 
 | Path | What it is |
 |---|---|
-| `crm_platform/public/js/masquetu.js` | The Másquetú frontend extension: adds the stylesheet and registers the deal card (activity state, chips, owner, next-activity pop-up), column totals and board header for `CRM Deal`; reports each list view the user opens to `api/views.py`. A plain ES module, no build step |
+| `crm_platform/public/js/masquetu.js` | The Másquetú frontend extension: adds the stylesheet and registers the deal card (activity state, chips, owner, next-activity pop-up), column totals and board header for `CRM Deal`; reports each list view the user opens to `api/views.py`; pre-fills new records from the list view's filters (`create.prefill` of `crm-patches/0005`: single values set and locked, the Kanban column too, Select options narrowed to the filter and to the board's shown columns, every other filter a tooltip rule that blocks saving). A plain ES module, no build step |
 | `crm_platform/public/css/masquetu-crm.css` | The theme: fonts, accent, and the board and deal card from `docs/kanban/`. Applies to light and dark mode |
 | `crm_platform/public/css/_tokens.generated.css` | frappe-ui's light gray tokens re-pointed at the Másquetú warm ramp. Generated; don't edit |
 | `crm_platform/extensions.py` | `update_website_context` hook: lists the apps' `crm_frontend_extensions` modules in the `/crm` page |
