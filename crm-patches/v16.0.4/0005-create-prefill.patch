@@ -1,0 +1,564 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?M=C3=A1squet=C3=BA?= <hello@masquetu.ai>
+Date: Thu, 10 Dec 2026 14:00:00 +0200
+Subject: [PATCH 5/5] New records follow the list view they are created from
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+A record created from a list or Kanban view can be pre-filled from the view's
+filters, so it shows in the view it was created in. The list pages publish
+their filters, the Kanban "+" button its column, and each create form asks the
+`create.prefill` extension for a plan: values to set, field properties to
+override (read_only, options, link_filters, reqd, tooltip) and a check that
+runs before saving. Without the extension nothing changes.
+
+- composables/createPrefill.js: publishListContext(), markColumnCreate() and
+  usePrefill(), which applies the plan and undoes it when the form closes (the
+  CRM shares one new record and one set of overrides per doctype)
+- ViewControls: publishes the list's filters for its route, and on a Kanban
+  board the columns it shows
+- KanbanView: marks the column whose "+" was clicked
+- Lead, Deal, Contact, Organization and Doctype modals: apply the plan and run
+  its check before saving; a deal with a filtered organization or contact
+  uses an existing one
+- Field: shows an override's `tooltip` next to the label
+- Leads and Deals pages: a Kanban column's value no longer stays for the next
+  Create
+- extensions.js: documents the function extension point
+
+Modified by Másquetú, 2026-12-10.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ frontend/src/components/FieldLayout/Field.vue |  24 ++-
+ frontend/src/components/Kanban/KanbanView.vue |  11 +-
+ .../src/components/Modals/ContactModal.vue    |  10 ++
+ frontend/src/components/Modals/DealModal.vue  |  16 ++
+ .../src/components/Modals/DoctypeModal.vue    |  13 ++
+ frontend/src/components/Modals/LeadModal.vue  |  11 ++
+ .../components/Modals/OrganizationModal.vue   |  12 +-
+ frontend/src/components/ViewControls.vue      |  28 ++++
+ frontend/src/composables/createPrefill.js     | 138 ++++++++++++++++++
+ frontend/src/extensions.js                    |   7 +
+ frontend/src/pages/Deals.vue                  |   6 +-
+ frontend/src/pages/Leads.vue                  |   6 +-
+ 12 files changed, 271 insertions(+), 11 deletions(-)
+ create mode 100644 frontend/src/composables/createPrefill.js
+
+diff --git a/frontend/src/components/FieldLayout/Field.vue b/frontend/src/components/FieldLayout/Field.vue
+index 9ad4ddb..2f43baf 100644
+--- a/frontend/src/components/FieldLayout/Field.vue
++++ b/frontend/src/components/FieldLayout/Field.vue
+@@ -19,12 +19,24 @@
+           >*</span
+         >
+       </span>
+-      <Tooltip v-if="isEnriched" :text="__('Enriched from website')">
+-        <span
+-          class="lucide-zap size-3 shrink-0 text-ink-blue-5"
+-          :aria-label="__('Enriched from website')"
+-        />
+-      </Tooltip>
++      <span
++        v-if="isEnriched || field.tooltip"
++        class="flex items-center gap-1.5"
++      >
++        <Tooltip v-if="isEnriched" :text="__('Enriched from website')">
++          <span
++            class="lucide-zap size-3 shrink-0 text-ink-blue-5"
++            :aria-label="__('Enriched from website')"
++          />
++        </Tooltip>
++        <!-- set through fieldPropertyOverrides, e.g. a list view's filter rule -->
++        <Tooltip v-if="field.tooltip" :text="field.tooltip">
++          <span
++            class="lucide-info size-3 shrink-0 text-ink-gray-5"
++            :aria-label="field.tooltip"
++          />
++        </Tooltip>
++      </span>
+     </div>
+     <FormControl
+       v-if="
+diff --git a/frontend/src/components/Kanban/KanbanView.vue b/frontend/src/components/Kanban/KanbanView.vue
+index ff9f68a..9521b9c 100644
+--- a/frontend/src/components/Kanban/KanbanView.vue
++++ b/frontend/src/components/Kanban/KanbanView.vue
+@@ -79,7 +79,7 @@
+                 data-part="column-action"
+                 icon="lucide-plus"
+                 variant="ghost"
+-                @click="options.onNewClick(column)"
++                @click="newInColumn(column)"
+               />
+             </div>
+           </div>
+@@ -222,11 +222,12 @@ import RefreshIcon from '@/components/Icons/RefreshIcon.vue'
+ import IndicatorIcon from '@/components/Icons/IndicatorIcon.vue'
+ import { isTouchScreenDevice, colors, parseColor } from '@/utils'
+ import { resolveExtension } from '@/extensions'
++import { markColumnCreate } from '@/composables/createPrefill'
+ import Draggable from 'vuedraggable'
+ import { Combobox, Dropdown, Popover } from 'frappe-ui'
+ import { computed } from 'vue'
+ 
+-defineProps({
++const props = defineProps({
+   options: {
+     type: Object,
+     default: () => ({
+@@ -251,6 +252,12 @@ const ext = computed(() => {
+   }
+ })
+ 
++// The new record belongs to this column (composables/createPrefill.js)
++function newInColumn(column) {
++  markColumnCreate(kanban.value?.params?.column_field, column.column.name)
++  props.options.onNewClick?.(column)
++}
++
+ function columnInfo(column) {
+   return {
+     name: column.column.name,
+diff --git a/frontend/src/components/Modals/ContactModal.vue b/frontend/src/components/Modals/ContactModal.vue
+index 30b9b62..3626afe 100644
+--- a/frontend/src/components/Modals/ContactModal.vue
++++ b/frontend/src/components/Modals/ContactModal.vue
+@@ -59,6 +59,7 @@ import { usersStore } from '@/stores/users'
+ import { isMobileView } from '@/composables/settings'
+ import { showQuickEntryModal, quickEntryProps } from '@/composables/modals'
+ import { useDocument } from '@/data/document'
++import { usePrefill } from '@/composables/createPrefill'
+ import { evaluateDependsOnValue } from '@/utils'
+ import { useDoctypeModal } from '@/composables/doctypeModal'
+ import { useTelemetry } from '@framework/ui/telemetry'
+@@ -144,6 +145,7 @@ async function createContact() {
+     error.value = validationError
+     return
+   }
++  if (!prefill.check()) return
+ 
+   if (_contact.doc.email_id) {
+     _contact.doc.email_ids = [
+@@ -220,6 +222,14 @@ onMounted(() => {
+   Object.assign(_contact.doc, props.contact.data || props.contact)
+ })
+ 
++// after the defaults above: the list view's filters win
++const prefill = usePrefill({
++  doctype: 'Contact',
++  document: _contact,
++  fields: () => tabs.data,
++  error,
++})
++
+ function openQuickEntryModal() {
+   showQuickEntryModal.value = true
+   quickEntryProps.value = { doctype: 'Contact' }
+diff --git a/frontend/src/components/Modals/DealModal.vue b/frontend/src/components/Modals/DealModal.vue
+index a98f4bf..23f3cdc 100644
+--- a/frontend/src/components/Modals/DealModal.vue
++++ b/frontend/src/components/Modals/DealModal.vue
+@@ -86,6 +86,7 @@ import { statusesStore } from '@/stores/statuses'
+ import { isMobileView } from '@/composables/settings'
+ import { showQuickEntryModal, quickEntryProps } from '@/composables/modals'
+ import { useDocument } from '@/data/document'
++import { usePrefill } from '@/composables/createPrefill'
+ import { useTelemetry } from '@framework/ui/telemetry'
+ import { Dialog, Switch, createResource } from 'frappe-ui'
+ import { computed, ref, onMounted, nextTick, watch } from 'vue'
+@@ -185,6 +186,8 @@ async function createDeal() {
+     deal.doc['mobile_no'] = null
+   } else deal.doc['contact'] = null
+ 
++  if (!prefill.check()) return
++
+   await triggerOnBeforeCreate?.()
+ 
+   createResource({
+@@ -254,4 +257,17 @@ onMounted(() => {
+     deal.doc.status = dealStatuses.value[0].value
+   }
+ })
++
++// after the defaults above: the list view's filters win. A filtered
++// organization or contact is an existing one.
++const prefill = usePrefill({
++  doctype: 'CRM Deal',
++  document: deal,
++  fields: () => tabs.data,
++  error,
++  onApply(values) {
++    if (values.organization) chooseExistingOrganization.value = true
++    if (values.contact) chooseExistingContact.value = true
++  },
++})
+ </script>
+diff --git a/frontend/src/components/Modals/DoctypeModal.vue b/frontend/src/components/Modals/DoctypeModal.vue
+index 36fce86..dd081e3 100644
+--- a/frontend/src/components/Modals/DoctypeModal.vue
++++ b/frontend/src/components/Modals/DoctypeModal.vue
+@@ -92,6 +92,7 @@ import TaskNotes from '@/components/Activities/TaskNotes.vue'
+ import TaskStatusNoteModal from '@/components/Modals/TaskStatusNoteModal.vue'
+ import CustomActions from '@/components/CustomActions.vue'
+ import { useDocument } from '@/data/document'
++import { usePrefill } from '@/composables/createPrefill'
+ import { globalStore } from '@/stores/global'
+ import { usersStore } from '@/stores/users'
+ import { showQuickEntryModal, quickEntryProps } from '@/composables/modals'
+@@ -160,6 +161,9 @@ const _create = createResource({
+ })
+ 
+ async function create() {
++  error.value = null
++  if (!prefill.check()) return
++
+   await triggerOnBeforeCreate?.()
+ 
+   _create.submit({
+@@ -270,4 +274,13 @@ onMounted(async () => {
+   }
+   await triggerOnRender()
+ })
++
++// after the defaults above: the list view's filters win (new records only)
++const prefill = usePrefill({
++  doctype: props.doctype,
++  document,
++  fields: () => layout.data,
++  error,
++  skip: Boolean(props.docname),
++})
+ </script>
+diff --git a/frontend/src/components/Modals/LeadModal.vue b/frontend/src/components/Modals/LeadModal.vue
+index 129a3e8..434ebb4 100644
+--- a/frontend/src/components/Modals/LeadModal.vue
++++ b/frontend/src/components/Modals/LeadModal.vue
+@@ -62,6 +62,7 @@ import { useTelemetry } from '@framework/ui/telemetry'
+ import { useCrmOnboarding } from '@/composables/onboarding'
+ import { Dialog, createResource } from 'frappe-ui'
+ import { useDocument } from '@/data/document'
++import { usePrefill } from '@/composables/createPrefill'
+ import { computed, onMounted, ref, nextTick } from 'vue'
+ import { useRouter } from 'vue-router'
+ 
+@@ -120,6 +121,8 @@ async function createNewLead() {
+     lead.doc.website = 'https://' + lead.doc.website
+   }
+ 
++  if (!prefill.check()) return
++
+   await triggerOnBeforeCreate?.()
+ 
+   createLead.submit(
+@@ -200,4 +203,12 @@ onMounted(() => {
+     lead.doc.status = leadStatuses.value[0].value
+   }
+ })
++
++// after the defaults above: the list view's filters win
++const prefill = usePrefill({
++  doctype: 'CRM Lead',
++  document: lead,
++  fields: () => tabs.data,
++  error,
++})
+ </script>
+diff --git a/frontend/src/components/Modals/OrganizationModal.vue b/frontend/src/components/Modals/OrganizationModal.vue
+index a29391c..1bde99c 100644
+--- a/frontend/src/components/Modals/OrganizationModal.vue
++++ b/frontend/src/components/Modals/OrganizationModal.vue
+@@ -59,6 +59,7 @@ import { usersStore } from '@/stores/users'
+ import { isMobileView } from '@/composables/settings'
+ import { showQuickEntryModal, quickEntryProps } from '@/composables/modals'
+ import { useDocument } from '@/data/document'
++import { usePrefill } from '@/composables/createPrefill'
+ import { useDoctypeModal } from '@/composables/doctypeModal'
+ import { useTelemetry } from '@framework/ui/telemetry'
+ import { Dialog, call, createResource } from 'frappe-ui'
+@@ -86,8 +87,9 @@ const { document: organization, triggerOnBeforeCreate } =
+   useDocument('CRM Organization')
+ 
+ async function createOrganization() {
+-  loading.value = true
+   error.value = null
++  if (!prefill.check()) return
++  loading.value = true
+ 
+   await triggerOnBeforeCreate?.()
+ 
+@@ -159,6 +161,14 @@ onMounted(() => {
+   Object.assign(organization.doc, props.data)
+ })
+ 
++// after the defaults above: the list view's filters win
++const prefill = usePrefill({
++  doctype: 'CRM Organization',
++  document: organization,
++  fields: () => tabs.data,
++  error,
++})
++
+ function openQuickEntryModal() {
+   showQuickEntryModal.value = true
+   quickEntryProps.value = { doctype: 'CRM Organization' }
+diff --git a/frontend/src/components/ViewControls.vue b/frontend/src/components/ViewControls.vue
+index 61c5e21..55ed04d 100644
+--- a/frontend/src/components/ViewControls.vue
++++ b/frontend/src/components/ViewControls.vue
+@@ -344,6 +344,7 @@ import EditIcon from '@/components/Icons/EditIcon.vue'
+ import DuplicateIcon from '@/components/Icons/DuplicateIcon.vue'
+ import CheckIcon from '@/components/Icons/CheckIcon.vue'
+ import { promptTaskStatusNote } from '@/composables/taskStatusNote'
++import { publishListContext } from '@/composables/createPrefill'
+ import PinIcon from '@/components/Icons/PinIcon.vue'
+ import UnpinIcon from '@/components/Icons/UnpinIcon.vue'
+ import ExportIcon from '@/components/Icons/ExportIcon.vue'
+@@ -665,6 +666,33 @@ if (!listResource.params) {
+   viewUpdated.value = true
+ }
+ 
++// Create forms opened on this page follow the view's filters (composables/createPrefill.js)
++// The columns a Kanban board shows, hidden ones left out: { field, values }, else null
++function kanbanVisibleColumns() {
++  const data = list.value?.data
++  if (data?.view_type !== 'kanban' || !data.column_field) return null
++  return {
++    field: data.column_field,
++    values: (data.data || [])
++      .filter((column) => !column.column?.delete)
++      .map((column) => column.column?.name),
++  }
++}
++const listRouteName = route.name
++watch(
++  () => list.value?.params,
++  (params) =>
++    publishListContext(listRouteName, {
++      doctype: props.doctype,
++      viewType: params?.view?.view_type || route.params.viewType || 'list',
++      filters: params?.filters || {},
++      defaultFilters: params?.default_filters || defaultFilters.value,
++      columnField: params?.column_field || null,
++      visibleColumns: kanbanVisibleColumns,
++    }),
++  { immediate: true, deep: true },
++)
++
+ // Refresh the list when a Domain Enrichment enrichment finishes for this
+ // doctype, so newly-filled fields (logo, etc.) show without a manual reload.
+ function onEnrichmentDone(data) {
+diff --git a/frontend/src/composables/createPrefill.js b/frontend/src/composables/createPrefill.js
+new file mode 100644
+index 0000000..d02dcc0
+--- /dev/null
++++ b/frontend/src/composables/createPrefill.js
+@@ -0,0 +1,138 @@
++// New records follow the list view they are created from.
++//
++// Each list page publishes its view's filters (ViewControls.vue) and the Kanban
++// "+" button its column (KanbanView.vue). When a create form opens on that list's
++// page, the `create.prefill` extension (src/extensions.js) turns them into a plan:
++//
++//   planner({ doctype, filters, columns, fields, doc, user }) ->
++//     { values, overrides, validate(doc) -> message or null }
++//
++//   filters:   the view's filters, the page's fixed filters and the Kanban column,
++//              as the list sends them to crm.api.doc.get_data
++//   columns:   on a Kanban board, the columns it shows: { field, values }, else null
++//   fields:    the form's Quick Entry layout fields
++//   values:    set on the new record
++//   overrides: field properties (read_only, options, link_filters, reqd, tooltip),
++//              merged into the document's fieldPropertyOverrides like a form script's
++//   validate:  run before saving; a message blocks the save
++//
++// Without the extension nothing changes. Everything is undone when the form
++// closes: the CRM keeps one new record and one set of overrides per doctype.
++import { onMounted, onUnmounted, watch } from 'vue'
++import { useRoute } from 'vue-router'
++import { resolveExtension } from '@/extensions'
++import { sessionStore } from '@/stores/session'
++
++// route name -> { doctype, viewType, filters, defaultFilters, columnField, visibleColumns() }
++const listContexts = {}
++let columnCreate = null
++
++export function publishListContext(routeName, context) {
++  if (routeName) listContexts[routeName] = context
++}
++
++// The Kanban column whose "+" opened the next create form
++export function markColumnCreate(field, value) {
++  columnCreate = field ? { [field]: value } : null
++}
++
++function layoutFields(tabs) {
++  const fields = []
++  for (const tab of tabs || []) {
++    for (const section of tab.sections || []) {
++      for (const column of section.columns || []) {
++        for (const field of column.fields || []) {
++          if (field?.fieldname) fields.push(field)
++        }
++      }
++    }
++  }
++  return fields
++}
++
++// Call last in a create form's setup, so the plan lands after the form's own
++// onMounted defaults. `fields` returns the form's layout tabs.
++export function usePrefill({ doctype, document, fields, error, skip, onApply }) {
++  const column = columnCreate
++  columnCreate = null
++  const noop = { check: () => true }
++  if (skip) return noop
++
++  const route = useRoute()
++  const context = listContexts[route.name]
++  if (!context || context.doctype !== doctype) return noop
++  const planner = resolveExtension('create.prefill', doctype)
++  if (typeof planner !== 'function') return noop
++
++  const { user } = sessionStore()
++  let plan = null
++  let stop = null
++  const savedOverrides = {}
++  const filled = []
++
++  function apply(tabs) {
++    try {
++      plan = planner({
++        doctype,
++        filters: {
++          ...(context.filters || {}),
++          ...(context.defaultFilters || {}),
++          ...(column || {}),
++        },
++        columns: context.visibleColumns?.() || null,
++        fields: layoutFields(tabs),
++        doc: { ...document.doc },
++        user: user.value,
++      })
++    } catch (e) {
++      console.error('[crm extensions] create.prefill:', e)
++      plan = null
++    }
++    if (!plan) return
++
++    for (const [fieldname, value] of Object.entries(plan.values || {})) {
++      document.doc[fieldname] = value
++      filled.push(fieldname)
++    }
++    const overrides = document.fieldPropertyOverrides
++    for (const [fieldname, props] of Object.entries(plan.overrides || {})) {
++      if (!(fieldname in savedOverrides)) {
++        savedOverrides[fieldname] = overrides[fieldname]
++      }
++      overrides[fieldname] = { ...(overrides[fieldname] || {}), ...props }
++    }
++    onApply?.(plan.values || {})
++  }
++
++  onMounted(() => {
++    stop = watch(
++      fields,
++      (tabs) => {
++        if (!plan && tabs?.length) apply(tabs)
++      },
++      { immediate: true },
++    )
++  })
++
++  onUnmounted(() => {
++    stop?.()
++    const overrides = document.fieldPropertyOverrides
++    for (const [fieldname, previous] of Object.entries(savedOverrides)) {
++      if (previous === undefined) delete overrides[fieldname]
++      else overrides[fieldname] = previous
++    }
++    for (const fieldname of filled) {
++      if (document.doc) delete document.doc[fieldname]
++    }
++  })
++
++  // false, with the message in `error`, when the record breaks the view's filters
++  function check() {
++    const message = plan?.validate?.(document.doc) || null
++    if (!message) return true
++    if (error) error.value = message
++    return false
++  }
++
++  return { check }
++}
+diff --git a/frontend/src/extensions.js b/frontend/src/extensions.js
+index 2e22ce8..92bc45f 100644
+--- a/frontend/src/extensions.js
++++ b/frontend/src/extensions.js
+@@ -23,6 +23,13 @@
+ //   column: { name, count, allCount }  (for kanban.card: the column name)
+ //   item:   the card's record as loaded for the board
+ //
++// Function points (register a function instead of a component):
++//
++//   create.prefill  planner({ doctype, filters, columns, fields, doc, user })
++//                     -> { values, overrides, validate(doc) } or null
++//                   pre-fills a create form opened from a list view: see
++//                   src/composables/createPrefill.js
++//
+ // Extensions must use `api.vue` and `api.ui` rather than bundling their own
+ // copies, so they share the CRM's Vue instance and components.
+ import * as vue from 'vue'
+diff --git a/frontend/src/pages/Deals.vue b/frontend/src/pages/Deals.vue
+index e5f8a59..4174f41 100644
+--- a/frontend/src/pages/Deals.vue
++++ b/frontend/src/pages/Deals.vue
+@@ -264,7 +264,7 @@ import { useBroadcast } from '@/composables/useBroadcast'
+ import { useCrmOnboarding } from '@/composables/onboarding'
+ import { Tooltip, Avatar, Dropdown } from 'frappe-ui'
+ import { useRoute } from 'vue-router'
+-import { ref, reactive, computed, h } from 'vue'
++import { ref, reactive, computed, h, watch } from 'vue'
+ 
+ const { getFormattedPercent, getFormattedFloat, getFormattedCurrency } =
+   getMeta('CRM Deal')
+@@ -295,6 +295,10 @@ on('trigger_deal_create', (data) => {
+ })
+ 
+ const defaults = reactive({})
++// a Kanban column's value is for that one form, not the next Create
++watch(showDealModal, (open) => {
++  if (!open) Object.keys(defaults).forEach((key) => delete defaults[key])
++})
+ 
+ // deals data is loaded in the ViewControls component
+ const deals = ref({})
+diff --git a/frontend/src/pages/Leads.vue b/frontend/src/pages/Leads.vue
+index 13781e4..e8e506d 100644
+--- a/frontend/src/pages/Leads.vue
++++ b/frontend/src/pages/Leads.vue
+@@ -289,7 +289,7 @@ import { useTelemetry } from '@framework/ui/telemetry'
+ import { useCrmOnboarding } from '@/composables/onboarding'
+ import { Avatar, Tooltip, Dropdown } from 'frappe-ui'
+ import { useRoute } from 'vue-router'
+-import { ref, computed, reactive, h } from 'vue'
++import { ref, computed, reactive, h, watch } from 'vue'
+ 
+ const { getFormattedPercent, getFormattedFloat, getFormattedCurrency } =
+   getMeta('CRM Lead')
+@@ -319,6 +319,10 @@ on('trigger_lead_create', (data) => {
+ })
+ 
+ const defaults = reactive({})
++// a Kanban column's value is for that one form, not the next Create
++watch(showLeadModal, (open) => {
++  if (!open) Object.keys(defaults).forEach((key) => delete defaults[key])
++})
+ 
+ // leads data is loaded in the ViewControls component
+ const leads = ref({})
+-- 
+2.38.1
+
