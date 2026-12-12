@@ -1,6 +1,6 @@
 # crm_platform
 
-The Másquetú companion app for Frappe CRM: a sibling app installed next to `crm` on every site. For now it holds the theme, the Kanban deal card and the board data behind it. Seat limits, deal aging and webhooks to the Másquetú platform come later.
+The Másquetú companion app for Frappe CRM: a sibling app installed next to `crm` on every site. For now it holds the theme, the Kanban deal card and the board data behind it, and the read-only role of the platform services' service user. Seat limits, deal aging and webhooks to the Másquetú platform come later.
 
 It reaches the CRM frontend through the extension interface added by `crm-patches/` (see `crm-patches/README.md` for the API and extension points).
 
@@ -26,6 +26,7 @@ It reaches the CRM frontend through the extension interface added by `crm-patche
 | `crm_platform/api/note_title.py` | The `crm_task_note_title` hook of `crm-patches/0003`: asks a Másquetú service (outside this repository, over HTTP) for a short subject for the note written when a task changes status. Site config `masquetu_note_title_url` and `masquetu_api_key`; off when unset |
 | `crm_platform/api/note_title_mock.py` | A stand-in for that service for development: the note's first words. `masquetu_note_title_url` = `mock`, or its URL, in developer mode |
 | `crm_platform/default_views.py` | Makes Kanban the default view of Leads, Deals and Tasks for each CRM user who has no default there yet, at login and after migrate. A default the user already has is kept |
+| `crm_platform/service_roles.py` | The roles of `platform@<site>`, the user the Másquetú platform services (outside this repository) read a site with over REST. **Platform Digest Reader**: read only, on what the daily activity digest reports (leads, deals and their statuses, tasks, notes, calls, sent emails, ToDo, Version, User), listed under `crm_read_all_roles` so the sales hierarchy doesn't narrow it (`crm-patches/0006`). Also creates **Super Email User**, the role Frappe checks by name before listing other users' emails. Set up in code after install and migrate, adding only what is missing: `add_permission` keeps the DocTypes' other rules, which a Custom DocPerm fixture would not |
 | `crm_platform/branding.py` | Sets the brand name in FCRM Settings on install and migrate, plus the logo and favicon once `public/images/logo.svg` and `favicon.png` exist |
 
 ## Installing
@@ -44,7 +45,7 @@ Changes to `public/js` or `public/css` need only a browser reload when the bench
 ## Tests
 
 ```bash
-bench --site <site> run-tests --app crm_platform                           # board data, note titles, task notes (Python)
+bench --site <site> run-tests --app crm_platform                           # board data, note titles, task notes, service roles (Python)
 CRM_FRONTEND=<bench>/apps/crm/frontend node --test crm_platform/tests/js/*.test.mjs   # card formatting, last view used (JS)
 CRM_FRONTEND=<bench>/apps/crm/frontend node --test crm_platform/tests/crm_patches/*.test.mjs   # note title formula (JS)
 ```

@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?M=C3=A1squet=C3=BA?= <hello@masquetu.ai>
+Date: Fri, 11 Dec 2026 14:00:00 +0200
+Subject: [PATCH 6/6] Permissions: a hook for roles that read every lead and deal
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Apps can list roles under a `crm_read_all_roles` hook. A user with such a
+role reads every lead and deal, outside the sales hierarchy, as System
+Manager does: the lead and deal permission query conditions add no
+restriction for it, and has_permission allows read and select. Write,
+delete and the other permission types follow the usual rules, and the
+role's DocPerms still decide whether it can read leads and deals at all.
+
+Meant for read-only service accounts, such as one that reports on every
+user's activity, which need no System Manager or Sales Manager rights.
+
+- permissions/org_hierarchy.py: _reads_all(); _has_permission allows read and
+  select for such a role, and passes the ptype on to
+  _permission_query_conditions, which adds no condition only for those
+
+Modified by Másquetú, 2026-12-11.
+
+Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>
+---
+ crm/permissions/org_hierarchy.py | 21 +++++++++++++++++++--
+ 1 file changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/crm/permissions/org_hierarchy.py b/crm/permissions/org_hierarchy.py
+index c2c94ce..73241eb 100644
+--- a/crm/permissions/org_hierarchy.py
++++ b/crm/permissions/org_hierarchy.py
+@@ -9,12 +9,23 @@ _OWNER_FIELD = {
+ 	"CRM Deal": "deal_owner",
+ }
+ 
++# Permission types that a role listed under the crm_read_all_roles hook gets on every
++# lead and deal. Anything else (write, delete, ...) follows the usual rules.
++_READ_PTYPES = ("read", "select")
++
++
++def _reads_all(roles) -> bool:
++	"""Whether one of the roles is listed by an app under the `crm_read_all_roles` hook:
++	such a role reads every lead and deal, outside the sales hierarchy, as System Manager
++	does. Its DocPerms still decide whether it can read leads and deals at all."""
++	return not set(frappe.get_hooks("crm_read_all_roles")).isdisjoint(roles)
++
+ 
+ def hierarchy_enabled() -> bool:
+ 	return bool(frappe.db.get_single_value("FCRM Settings", "enable_sales_hierarchy"))
+ 
+ 
+-def _permission_query_conditions(user: str | None, doctype: str):
++def _permission_query_conditions(user: str | None, doctype: str, ptype: str = "read"):
+ 	if not user:
+ 		user = frappe.session.user
+ 
+@@ -25,6 +36,9 @@ def _permission_query_conditions(user: str | None, doctype: str):
+ 	if "System Manager" in roles:
+ 		return ""
+ 
++	if ptype in _READ_PTYPES and _reads_all(roles):
++		return ""
++
+ 	in_tree = hierarchy_enabled() and _in_hierarchy(user)
+ 
+ 	# Sales Manager outside the tree retains the default ie sees everything
+@@ -84,11 +98,14 @@ def _has_permission(doc, ptype, user, doctype: str) -> bool | None:
+ 	if ptype == "create" or not doc.name:
+ 		return True
+ 
++	if ptype in _READ_PTYPES and _reads_all(roles):
++		return True
++
+ 	in_tree = hierarchy_enabled() and _in_hierarchy(user)
+ 	if "Sales Manager" in roles and not in_tree:
+ 		return True
+ 
+-	conditions = _permission_query_conditions(user, doctype)
++	conditions = _permission_query_conditions(user, doctype, ptype)
+ 	DT = frappe.qb.DocType(doctype)
+ 	return bool(
+ 		frappe.qb.from_(DT).select(DT.name).where(DT.name == doc.name).where(conditions).limit(1).run()
