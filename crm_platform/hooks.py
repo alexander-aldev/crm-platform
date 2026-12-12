@@ -23,8 +23,16 @@ crm_frontend_extensions = ["/assets/crm_platform/js/masquetu.js"]
 # The service behind it is configured per site, see crm_platform/api/note_title.py
 crm_task_note_title = "crm_platform.api.note_title.suggest"
 
-after_install = "crm_platform.branding.apply"
-after_migrate = ["crm_platform.branding.apply", "crm_platform.default_views.seed_all"]
+after_install = ["crm_platform.branding.apply", "crm_platform.service_roles.apply"]
+after_migrate = [
+	"crm_platform.branding.apply",
+	"crm_platform.default_views.seed_all",
+	"crm_platform.service_roles.apply",
+]
+
+# The platform services' read-only role (crm_platform/service_roles.py) reads every lead
+# and deal, outside the sales hierarchy (crm-patches/0006)
+crm_read_all_roles = ["Platform Digest Reader"]
 
 # Kanban as each CRM user's first default view on Leads, Deals and Tasks
 # (crm_platform/default_views.py); masquetu.js and api/views.py then keep the last view used.
